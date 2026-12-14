@@ -46,3 +46,75 @@ class TestFormatResults:
         assert "No title available." in result
         assert "No URL available." in result
         assert "No snippet available." in result
+
+
+# ---------------------------------------------------------------------------
+# keenable_search
+# ---------------------------------------------------------------------------
+
+
+class _FakeResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    async def json(self):
+        return self._payload
+
+
+class _FakeSession:
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = []
+
+    def post(self, url, json=None, headers=None):
+        self.calls.append({"url": url, "json": json, "headers": headers})
+        return _FakeResponse(self.payload)
+
+
+KEENABLE_PAYLOAD = {
+    "results": [
+        {"title": "Asyncio docs", "url": "https://docs.python.org/3/library/asyncio.html", "snippet": "Asyncio intro."},
+    ]
+}
+
+
+class TestKeenableSearch:
+    async def test_request_and_formatting(self, monkeypatch):
+        monkeypatch.setenv("KEENABLE_API_KEY", "k-test")
+        toolkit = WebSearchToolkit(blocked_domains=["huggingface.co"], api_provider="keenable")
+        session = _FakeSession(KEENABLE_PAYLOAD)
+        monkeypatch.setattr(toolkit, "_get_session", lambda: session)
+
+        result = await toolkit.search("python asyncio", top_k=50)
+
+        call = session.calls[0]
+        assert call["url"] == "https://api.keenable.ai/v1/search"
+        assert call["headers"]["X-API-Key"] == "k-test"
+        assert call["json"] == {"query": "python asyncio", "max_results": 10, "exclude_domains": ["huggingface.co"]}
+        assert "1. Asyncio docs (https://docs.python.org/3/library/asyncio.html):" in result
+        assert "Asyncio intro." in result
+
+    async def test_missing_key_returns_error(self, monkeypatch):
+        monkeypatch.delenv("KEENABLE_API_KEY", raising=False)
+        toolkit = WebSearchToolkit(api_provider="keenable")
+        result = await toolkit.search("anything")
+        assert "KEENABLE_API_KEY" in result
+
+    async def test_default_provider_is_still_serper(self, monkeypatch):
+        monkeypatch.setenv("SERPER_API_KEY", "s-test")
+        toolkit = WebSearchToolkit()
+        session = _FakeSession({"organic": []})
+        monkeypatch.setattr(toolkit, "_get_session", lambda: session)
+
+        await toolkit.search("q")
+
+        assert session.calls[0]["url"] == "https://google.serper.dev/search"

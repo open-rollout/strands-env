@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from typing import Literal
+from typing import Any, Literal
 
 import aiohttp
 from strands import tool
@@ -18,12 +18,13 @@ MAX_RESULTS = 10
 
 GOOGLE_SERPER_DEV_URL = "https://google.serper.dev/search"
 GOOGLE_CUSTOM_SEARCH_URL = "https://www.googleapis.com/customsearch/v1"
+KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
 
-type WebSearchAPIProvider = Literal["serper", "google"]
+type WebSearchAPIProvider = Literal["serper", "google", "keenable"]
 
 
 class WebSearchToolkit:
-    """Search tools behind a provider switch (`serper` / `google`).
+    """Search tools behind a provider switch (`serper` / `google` / `keenable`).
 
     Each provider is a separate `@tool` method, so an environment can expose one, the other, or
     the unified `search` that dispatches on `api_provider`. Credentials are checked lazily by
@@ -167,6 +168,44 @@ class WebSearchToolkit:
             return f"Search failed: {e}."
 
     # ------------------------------------------------------------------
+    # Keenable
+    # ------------------------------------------------------------------
+
+    @tool
+    @requires_env("KEENABLE_API_KEY")
+    async def keenable_search(self, query: str, top_k: int = 5) -> str:
+        """Search the web using Keenable API.
+
+        Args:
+            query: The search query.
+            top_k: Number of results to return.
+
+        Returns:
+            Search results with title, URL, and snippet for each result.
+        """
+        logger.info("[keenable_search] query=%s, top_k=%s", query, top_k)
+
+        headers = {
+            "X-API-Key": os.environ["KEENABLE_API_KEY"],
+            "Content-Type": "application/json",
+        }
+        payload: dict[str, Any] = {"query": query, "max_results": max(1, min(top_k, MAX_RESULTS))}
+        # Keenable filters hosts (and their subdomains) server-side instead of via `-site:` operators.
+        if self.blocked_domains:
+            payload["exclude_domains"] = self.blocked_domains
+
+        try:
+            async with self.semaphore:
+                async with self._get_session().post(KEENABLE_SEARCH_URL, json=payload, headers=headers) as response:
+                    response.raise_for_status()
+                    data = await response.json()
+
+            return self.format_results(data.get("results", []), url_key="url")
+        except Exception as e:
+            logger.error("[keenable_search] error: %s", e)
+            return f"Search failed: {e}."
+
+    # ------------------------------------------------------------------
     # Unified entry point
     # ------------------------------------------------------------------
 
@@ -186,5 +225,7 @@ class WebSearchToolkit:
                 return await self.serper_search(query, top_k)
             case "google":
                 return await self.google_search(query, top_k)
+            case "keenable":
+                return await self.keenable_search(query, top_k)
             case _:
                 raise ValueError(f"Invalid API provider: {self.api_provider}")

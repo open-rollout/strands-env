@@ -15,7 +15,7 @@ class WebSearchConfig(EnvironmentConfig, total=False):
     # Search
     search_provider: WebSearchAPIProvider  # default "serper"
     search_timeout: int  # seconds per search API call (default 10)
-    blocked_domains: list[str]  # appended to queries as -site: exclusions
+    blocked_domains: list[str]  # appended to queries as -site: exclusions (Keenable: sent as exclude_domains)
 
     # Scrape
     scrape_enabled: bool  # default False — no scrape tool unless enabled
